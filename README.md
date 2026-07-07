@@ -1,0 +1,82 @@
+# mtg-captions
+
+文責：AI（松崎）
+
+PC上のオンラインMTG音声をローカルでリアルタイム文字起こしし、同じWi-Fi上のスマホをリアルタイム字幕ディスプレイとして使うための内製ツール。
+
+音声はすべてローカルの Whisper（whisper.cpp）で処理し、クラウドAPIには一切送信しない。画面ミラーリング・キャプチャも使わないため、macOS Live Captions の DRM系アンチキャプチャ制限や、MTGへの二重参加（不信感の原因）を回避できる。
+
+## 全体構成
+
+```
+[会議アプリの出力音声]
+    → macOS Multi-Output Device（AirPods + BlackHole 2ch）
+        → AirPods（自分が聞く用）
+        → BlackHole 2ch（仮想オーディオ）
+            → whisper-stream（ローカルWhisper, リアルタイム文字起こし）
+                → transcript.txt に逐次追記
+                    → server.py（Pythonローカルサーバー, ポーリング配信）
+                        → スマホのブラウザ（同一Wi-Fi, LAN経由）
+```
+
+## 前提条件
+
+- Homebrew の `whisper-cpp`（`whisper-stream` コマンド）と `ffmpeg` がインストール済みであること
+- Whisperモデルファイル（多言語対応、日本語文字起こしに `ggml-small.bin` を推奨）が `~/.cache/mtg-captions/models/ggml-small.bin` に配置済みであること
+  ```bash
+  mkdir -p ~/.cache/mtg-captions/models
+  curl -L -o ~/.cache/mtg-captions/models/ggml-small.bin \
+    https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.bin
+  ```
+- BlackHole 2ch（仮想オーディオドライバ）
+  ```bash
+  brew install --cask blackhole-2ch
+  ```
+  インストール後は **再起動が必要**（BlackHoleインストーラーの仕様）。
+
+## 一回限りの手動セットアップ（Audio MIDI Setup）
+
+この手順はGUI操作のみでスクリプト化できないため、手動で一度だけ行う。
+
+1. 「Audio MIDI設定」アプリ（`/Applications/Utilities/Audio MIDI Setup.app`）を開く
+2. 左下の「＋」→「複数出力装置を作成」
+3. 作成した複数出力装置にチェックを入れる項目：
+   - AirPods（自分の耳で聞く用）
+   - BlackHole 2ch（文字起こし用のキャプチャ経路）
+4. 「マスター装置」は AirPods 側にしておく（クロック同期のズレ防止）
+5. macOS の「サウンド」設定 → 出力デバイスを、今作った複数出力装置に切り替える
+6. 会議アプリ（Zoom/Google Meet等）のスピーカー出力先も同じ複数出力装置にする（会議アプリ側で個別に出力先を選べる場合）
+
+以降、会議中の音声はAirPodsで聞きつつ、同時にBlackHole経由でも録音できる状態になる。
+
+## 使い方
+
+1. BlackHoleのデバイス番号を確認する（`run.sh` を番号なしで一度実行すると一覧が出る）
+   ```bash
+   ./run.sh
+   ```
+2. 表示された一覧から BlackHole 2ch のデバイス番号を確認し、指定して再実行
+   ```bash
+   MTG_CAPTIONS_DEVICE=<番号> ./run.sh
+   ```
+3. ターミナルに表示されるURL（`http://<MacのLAN IP>:8765`）をスマホのブラウザで開く（同じWi-Fiに接続していること）
+4. 会議を開始すると、数秒遅れで字幕がスマホに表示される
+5. 終了する場合はターミナルで `Ctrl+C`
+
+## 環境変数（`run.sh`）
+
+| 変数名 | デフォルト | 説明 |
+|---|---|---|
+| `MTG_CAPTIONS_DEVICE` | なし（必須） | whisper-streamのキャプチャデバイス番号（BlackHole 2ch） |
+| `MTG_CAPTIONS_MODEL` | `~/.cache/mtg-captions/models/ggml-small.bin` | Whisperモデルファイルパス |
+| `MTG_CAPTIONS_TRANSCRIPT` | `/tmp/mtg-captions-transcript.txt` | 文字起こしの出力先ファイル |
+| `MTG_CAPTIONS_PORT` | `8765` | ローカルサーバーのポート番号 |
+| `MTG_CAPTIONS_LANG` | `ja` | whisper-streamの言語コード |
+
+## 既知の制約
+
+- **サーバーは `0.0.0.0` で待ち受けるため、同一LAN上にいる第三者も認証なしで字幕（会議の発言内容）を閲覧できる**。自宅・信頼できるWi-Fi以外（オフィス共有LAN、カフェ等）では使わないこと
+- BlackHoleのデバイス番号は環境や接続機器の増減で変わることがある。`run.sh` をデバイス番号なしで実行すると一覧が出るので、その都度確認する
+- `whisper-stream` は起動時に一度だけ出力ファイルを開く（追記ではなく新規作成）。プロセスを再起動すると文字起こしファイルは空にリセットされる。スマホ側（`static/index.html`）は offset がファイルサイズを超えた場合に自動で表示をリセットして再同期する
+- Wi-Fi環境が同一ネットワークでない場合（ゲストWi-Fi分離等）はスマホから接続できない
+- モデルは `ggml-small.bin` を想定（精度と速度のバランス）。より高精度が必要なら `ggml-medium.bin` 等に差し替え可能（`MTG_CAPTIONS_MODEL` で指定）
