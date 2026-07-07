@@ -2,11 +2,56 @@
 """Local caption server: serves whisper-stream's transcript file to phone browsers over LAN."""
 import json
 import os
+import re
 import sys
+import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
+
+# Whisper hallucinates short bracketed annotations ("(音楽)", "[BLANK_AUDIO]" 等)
+# when the input is silence or non-speech. These are always bracket-wrapped, so a
+# generic bracket-strip regex removes them without a fragile hardcoded phrase list.
+_HALLUCINATION_RE = re.compile(r"[(（\[][^()（）\[\]\n]{0,30}[)）\]]")
+_HOLDBACK_LEN = 24  # covers the longest realistic tag ("[BLANK_AUDIO]") split across polls
+
+_state_lock = threading.Lock()
+_raw_pos = 0
+_filtered_text = ""
+_holdback = ""
+
+
+def _refresh_filtered_text(transcript_path):
+    """Advance the module-level filtered-text buffer past any new bytes in the
+    transcript file, stripping hallucinated bracket annotations. Stateful (not
+    per-request) so a pattern split across two polls is still caught via _holdback."""
+    global _raw_pos, _filtered_text, _holdback
+    try:
+        size = os.path.getsize(transcript_path)
+    except FileNotFoundError:
+        size = 0
+    if size < _raw_pos:
+        # whisper-stream restarted and recreated the transcript file
+        _raw_pos = 0
+        _filtered_text = ""
+        _holdback = ""
+    if size <= _raw_pos:
+        return
+    with open(transcript_path, "rb") as f:
+        f.seek(_raw_pos)
+        chunk = f.read()
+    text, consumed = _decode_utf8_prefix(chunk)
+    if not consumed:
+        return
+    _raw_pos += consumed
+    combined = _holdback + text
+    if len(combined) > _HOLDBACK_LEN:
+        ready, _holdback = combined[:-_HOLDBACK_LEN], combined[-_HOLDBACK_LEN:]
+    else:
+        ready, _holdback = "", combined
+    if ready:
+        _filtered_text += _HALLUCINATION_RE.sub("", ready)
 
 
 def _decode_utf8_prefix(chunk):
@@ -44,21 +89,16 @@ class CaptionHandler(BaseHTTPRequestHandler):
             except ValueError:
                 since = 0
             since = max(since, 0)
-            try:
-                size = os.path.getsize(self.transcript_path)
-                if since > size:
+            with _state_lock:
+                _refresh_filtered_text(self.transcript_path)
+                if since > len(_filtered_text):
                     # transcript file was truncated (whisper-stream restarted); resync from start
                     since = 0
-                with open(self.transcript_path, "rb") as f:
-                    f.seek(since)
-                    chunk = f.read()
-            except FileNotFoundError:
-                chunk = b""
-                since = 0
-            text, consumed = _decode_utf8_prefix(chunk)
+                text = _filtered_text[since:]
+                offset = len(_filtered_text)
             self._send_json({
                 "text": text,
-                "offset": since + consumed,
+                "offset": offset,
             })
             return
 
