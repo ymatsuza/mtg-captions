@@ -72,6 +72,7 @@ PC上のオンラインMTG音声をローカルでリアルタイム文字起こ
 | `MTG_CAPTIONS_TRANSCRIPT` | `/tmp/mtg-captions-transcript.txt` | 文字起こしの出力先ファイル |
 | `MTG_CAPTIONS_PORT` | `8765` | ローカルサーバーのポート番号 |
 | `MTG_CAPTIONS_LANG` | `ja` | whisper-streamの言語コード |
+| `MTG_CAPTIONS_OUTPUT_DEVICE` | なし（省略可） | 起動時に強制的に切り替えるmacOS出力デバイス名（後述のAirPods自動切替対策）。未指定なら何もしない |
 
 ## 既知の制約
 
@@ -81,3 +82,4 @@ PC上のオンラインMTG音声をローカルでリアルタイム文字起こ
 - Wi-Fi環境が同一ネットワークでない場合（ゲストWi-Fi分離等）はスマホから接続できない
 - モデルは `ggml-small.bin` を想定（精度と速度のバランス）。より高精度が必要なら `ggml-medium.bin` 等に差し替え可能（`MTG_CAPTIONS_MODEL` で指定）
 - **スマホ画面が自動ロックでスリープする**: ページ側でScreen Wake Lock APIを試みるが、このAPIはセキュアコンテキスト（HTTPS/localhost）専用の仕様のため、本ツールの平文HTTP配信（`http://<LAN IP>:8765`）では動作しない可能性が高い（未検証）。確実に防ぐには、会議前にスマホ側で「自動ロックをオフ」にするか、iOSの場合は「アクセスガイド」機能を使う
+- **AirPodsを接続すると出力デバイスが自動で切り替わり、文字起こしが止まる**（2026-07-08 実機確認）: macOSはAirPods接続時に出力先を単体のAirPodsへ自動で切り替える挙動があり、Multi-Output Device経由のBlackHoleキャプチャが無音になる（結果として`(音楽)`等のハルシネーションが出力される。原因の詳細は`feedback_whisper_silence_hallucination.md`参照）。対策として [switchaudio-osx](https://github.com/deweller/switchaudio-osx)（`brew install switchaudio-osx`）を導入し、`MTG_CAPTIONS_OUTPUT_DEVICE=<Multi-Output Deviceの名前>`を指定して`run.sh`を起動すると、起動時に強制的に出力先を戻す。ただし**会議中にAirPodsが再接続（スリープ復帰等）した場合は再度切り替わってしまう**ため、その場合は手動で`SwitchAudioSource -t output -s "<デバイス名>"`を再実行するか、Sound設定から出力先を選び直す必要がある（未解決の既知の制約）

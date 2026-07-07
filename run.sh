@@ -8,10 +8,26 @@ TRANSCRIPT_FILE="${MTG_CAPTIONS_TRANSCRIPT:-/tmp/mtg-captions-transcript.txt}"
 PORT="${MTG_CAPTIONS_PORT:-8765}"
 DEVICE_INDEX="${MTG_CAPTIONS_DEVICE:-}"
 LANG="${MTG_CAPTIONS_LANG:-ja}"
+OUTPUT_DEVICE="${MTG_CAPTIONS_OUTPUT_DEVICE:-}"
 
 if [ ! -f "$MODEL_PATH" ]; then
   echo "モデルファイルが見つかりません: $MODEL_PATH" >&2
   exit 1
+fi
+
+# AirPods等のBluetooth機器が接続されるとmacOSが出力先を単体デバイスへ自動で
+# 切り替えてしまい、Multi-Output Device経由のBlackHoleキャプチャが止まることがある。
+# 起動のたびに強制的に出力先を作成済みのMulti-Output Deviceへ戻す。
+if [ -n "$OUTPUT_DEVICE" ]; then
+  if command -v SwitchAudioSource &>/dev/null; then
+    if SwitchAudioSource -t output -s "$OUTPUT_DEVICE" 2>/dev/null; then
+      echo "出力デバイスを '$OUTPUT_DEVICE' に切り替えました（AirPods自動切替対策）" >&2
+    else
+      echo "警告: 出力デバイス '$OUTPUT_DEVICE' への切り替えに失敗しました。Audio MIDI Setupで作成したデバイス名と一致しているか確認してください" >&2
+    fi
+  else
+    echo "警告: MTG_CAPTIONS_OUTPUT_DEVICE が指定されていますが SwitchAudioSource が見つかりません。'brew install switchaudio-osx' でインストールしてください" >&2
+  fi
 fi
 
 if [ -z "$DEVICE_INDEX" ]; then
