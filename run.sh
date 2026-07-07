@@ -16,7 +16,7 @@ fi
 
 if [ -z "$DEVICE_INDEX" ]; then
   echo "録音デバイスの一覧:" >&2
-  whisper-stream -c 999 2>&1 | grep -E "^\s*- Capture device" -A 20 || true
+  whisper-stream -c 999 2>&1 | grep -iE "capture device" || true
   echo "" >&2
   echo "MTG_CAPTIONS_DEVICE=<番号> を指定して再実行してください（BlackHole 2ch を選択）。" >&2
   exit 1
