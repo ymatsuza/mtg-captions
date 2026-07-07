@@ -48,8 +48,10 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
+# stdoutをterminal_filter.py経由に通し、(音楽)等のハルシネーション注釈を
+# ターミナル表示からも除去する（プロセス置換なので $! は引き続きwhisper-stream自体のPID）。
 whisper-stream -c "$DEVICE_INDEX" -m "$MODEL_PATH" -l "$LANG" -f "$TRANSCRIPT_FILE" \
-  --step 3000 --length 8000 &
+  --step 3000 --length 8000 > >(python3 "$SCRIPT_DIR/terminal_filter.py") &
 STREAM_PID=$!
 
 python3 "$SCRIPT_DIR/server.py" "$TRANSCRIPT_FILE" "$PORT" &
