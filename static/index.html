@@ -49,6 +49,23 @@ let offset = 0;
 const el = document.getElementById("captions");
 const statusEl = document.getElementById("status");
 
+let wakeLock = null;
+async function requestWakeLock() {
+  try {
+    wakeLock = await navigator.wakeLock.request("screen");
+  } catch (e) {
+    // Wake Lock API 非対応 or 拒否（iOS 16.4未満など）。無視して字幕表示は継続。
+  }
+}
+if ("wakeLock" in navigator) {
+  requestWakeLock();
+  document.addEventListener("visibilitychange", () => {
+    if (wakeLock === null && document.visibilityState === "visible") {
+      requestWakeLock();
+    }
+  });
+}
+
 async function poll() {
   try {
     const res = await fetch(`/captions?since=${offset}`, { cache: "no-store" });
