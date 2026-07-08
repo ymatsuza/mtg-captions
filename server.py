@@ -14,7 +14,6 @@ STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 # when the input is silence or non-speech. These are always bracket-wrapped, so a
 # generic bracket-strip regex removes them without a fragile hardcoded phrase list.
 _HALLUCINATION_RE = re.compile(r"[(（\[][^()（）\[\]\n]{0,30}[)）\]]")
-_HOLDBACK_LEN = 24  # covers the longest realistic tag ("[BLANK_AUDIO]") split across polls
 
 _state_lock = threading.Lock()
 _raw_pos = 0
@@ -25,7 +24,16 @@ _holdback = ""
 def _refresh_filtered_text(transcript_path):
     """Advance the module-level filtered-text buffer past any new bytes in the
     transcript file, stripping hallucinated bracket annotations. Stateful (not
-    per-request) so a pattern split across two polls is still caught via _holdback."""
+    per-request) so a pattern split across two polls is still caught via _holdback.
+
+    whisper-stream's -f output (stream.cpp) writes one whole step's segment text
+    followed by a single "\\n" per iteration (never mid-write), so only buffering
+    up to the last "\\n" — mirroring terminal_filter.py's step-boundary buffering —
+    guarantees a bracket annotation is never split across two polls. An earlier
+    version held back a fixed trailing byte count instead; that cut at an arbitrary
+    offset that could land inside an annotation, permanently leaking the split
+    halves (each missing its matching bracket) into the append-only _filtered_text.
+    """
     global _raw_pos, _filtered_text, _holdback
     try:
         size = os.path.getsize(transcript_path)
@@ -46,10 +54,11 @@ def _refresh_filtered_text(transcript_path):
         return
     _raw_pos += consumed
     combined = _holdback + text
-    if len(combined) > _HOLDBACK_LEN:
-        ready, _holdback = combined[:-_HOLDBACK_LEN], combined[-_HOLDBACK_LEN:]
-    else:
+    last_nl = combined.rfind("\n")
+    if last_nl == -1:
         ready, _holdback = "", combined
+    else:
+        ready, _holdback = combined[:last_nl + 1], combined[last_nl + 1:]
     if ready:
         _filtered_text += _HALLUCINATION_RE.sub("", ready)
 
