@@ -1,8 +1,6 @@
 # mtg-captions
 
-文責：AI（松崎）
-
-PC上のオンラインMTG音声をローカルでリアルタイム文字起こしし、同じWi-Fi上のスマホをリアルタイム字幕ディスプレイとして使うための内製ツール。
+PC上のオンラインMTG音声をローカルでリアルタイム文字起こしし、同じWi-Fi上のスマホをリアルタイム字幕ディスプレイとして使うための個人開発ツール。
 
 音声はすべてローカルの Whisper（whisper.cpp）で処理し、クラウドAPIには一切送信しない。画面ミラーリング・キャプチャも使わないため、macOS Live Captions の DRM系アンチキャプチャ制限や、MTGへの二重参加（不信感の原因）を回避できる。
 
@@ -82,6 +80,10 @@ PC上のオンラインMTG音声をローカルでリアルタイム文字起こ
 - Wi-Fi環境が同一ネットワークでない場合（ゲストWi-Fi分離等）はスマホから接続できない
 - モデルは `ggml-small.bin` を想定（精度と速度のバランス）。より高精度が必要なら `ggml-medium.bin` 等に差し替え可能（`MTG_CAPTIONS_MODEL` で指定）
 - **スマホ画面が自動ロックでスリープする**: ページ側でScreen Wake Lock APIを試みるが、このAPIはセキュアコンテキスト（HTTPS/localhost）専用の仕様のため、本ツールの平文HTTP配信（`http://<LAN IP>:8765`）では動作しない可能性が高い（未検証）。確実に防ぐには、会議前にスマホ側で「自動ロックをオフ」にするか、iOSの場合は「アクセスガイド」機能を使う
-- **AirPodsを接続すると出力デバイスが自動で切り替わり、文字起こしが止まる**（2026-07-08 実機確認）: macOSはAirPods接続時に出力先を単体のAirPodsへ自動で切り替える挙動があり、Multi-Output Device経由のBlackHoleキャプチャが無音になる（結果として`(音楽)`等のハルシネーションが出力される。原因の詳細は`feedback_whisper_silence_hallucination.md`参照）。対策として [switchaudio-osx](https://github.com/deweller/switchaudio-osx)（`brew install switchaudio-osx`）を導入し、`MTG_CAPTIONS_OUTPUT_DEVICE=<Multi-Output Deviceの名前>`を指定して`run.sh`を起動すると、起動時に強制的に出力先を戻す。ただし**会議中にAirPodsが再接続（スリープ復帰等）した場合は再度切り替わってしまう**ため、その場合は手動で`SwitchAudioSource -t output -s "<デバイス名>"`を再実行するか、Sound設定から出力先を選び直す必要がある（未解決の既知の制約）
+- **AirPodsを接続すると出力デバイスが自動で切り替わり、文字起こしが止まる**（2026-07-08 実機確認）: macOSはAirPods接続時に出力先を単体のAirPodsへ自動で切り替える挙動があり、Multi-Output Device経由のBlackHoleキャプチャが無音になる（結果として`(音楽)`等のハルシネーションが出力される。whisper.cppは無音・非発話区間を学習データ由来のパターンで埋めようとする性質があり、これがハルシネーションの原因）。対策として [switchaudio-osx](https://github.com/deweller/switchaudio-osx)（`brew install switchaudio-osx`）を導入し、`MTG_CAPTIONS_OUTPUT_DEVICE=<Multi-Output Deviceの名前>`を指定して`run.sh`を起動すると、起動時に強制的に出力先を戻す。ただし**会議中にAirPodsが再接続（スリープ復帰等）した場合は再度切り替わってしまう**ため、その場合は手動で`SwitchAudioSource -t output -s "<デバイス名>"`を再実行するか、Sound設定から出力先を選び直す必要がある（未解決の既知の制約）
 - **無音時に`(音楽)``[BLANK_AUDIO]`等の非発話注釈がハルシネーションされる**（2026-07-08対応、同日中に修正版へ更新）: `server.py`が半角/全角括弧・角括弧で囲まれた短い注釈を自動的に除去してから配信する。初期実装は固定24文字のholdback（末尾を一定文字数だけ次ポーリングへ持ち越す方式）でパターン分割を防ごうとしたが、この固定長カットが注釈の途中で切れることがあり、開き括弧側・閉じ括弧側が別々のポーリングで正規表現にマッチせずどちらも除去されずに漏れる（＝ターミナル側は消えているのにスマホ側にだけ残る）不具合があった。改行境界（`whisper-stream`の`-f`出力は1ステップごとに必ず改行される）でバッファする方式に置き換え、`terminal_filter.py`と同じ「常に完全な1ステップ分のテキストだけをフィルタする」設計に統一して解消した。ただし無音入力自体（音声ルーティングの問題等）の根本原因は解消されないため、字幕が長時間止まる場合は上記のAirPods自動切替等を疑うこと
 - **ターミナルの生ログにも`(音楽)`等のフィルタが適用される（2026-07-08対応）**: `whisper-stream`本体（`examples/stream/stream.cpp`）は非VADモードだと1発話ごとの改行が保証されず、`\33[2K\r`で行を上書きしながら`printf`するため、`grep -v`のような行区切りベースのフィルタはターミナル側には適用できない（ソース確認済み）。そこで`terminal_filter.py`が`\33[2K\r`・改行のいずれかをステップ境界とみなしてバッファリングし、`server.py`と同じブラケット除去正規表現を適用してから実際のstdoutに書き出す方式で対応した。`run.sh`は`whisper-stream`の標準出力をプロセス置換で`terminal_filter.py`に通している。なお`stream.cpp`が起動時に一度だけ出す`[Start speaking]`という案内文言もブラケット形式のため誤って除去されないよう明示的に除外している
+
+## License
+
+MIT License. See [LICENSE](LICENSE) for details.
